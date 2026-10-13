@@ -104,6 +104,11 @@ netns (`eth0` mode) and writes the hostname first into the container's
 `/etc/hosts` (dedics' `-hub` depends on that resolve). `dummy` mode is wrong
 under Linux: the Hub doesn't see `NOARP` interfaces (`there is no my node
 in xml`) — that's exactly what `eth0` is for. Host and VPN are untouched.
+Note: the Hub finds "my node" via `gethostbyname(gethostname())`, and Wine's
+resolver ignores `/etc/hosts` — so compose pins a fixed `hostname: sc-hub`
+plus `extra_hosts: sc-hub:<SERVER_HOST>`, which Docker's embedded DNS serves
+(the first Hub init after a recreate may still miss and succeed on the
+automatic ~10s retry — that's fine).
 
 On the VPS (iptables): DNAT **TCP+UDP** `3800–3830`, `3850`, `35000–35099`,
 `9000–9010` to the game machine + MASQUERADE/SNAT for the return path
@@ -256,7 +261,7 @@ Stop/restart via compose works as usual.
 
 | Symptom | Cause and fix |
 |---|---|
-| `there is no my node in xml`, Hub keeps restarting | Hub doesn't see its IP. Option A — only via `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0` (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux) + `FAKE_HOSTS=1`. If the entrypoint logs `point ... first` but Docker wipes the line from `/etc/hosts` right away — just restart the container |
+| `there is no my node in xml`, Hub keeps restarting | Hub doesn't see its IP (it resolves its own hostname via Wine, which ignores `/etc/hosts` — compose covers this with fixed `hostname: sc-hub` + `extra_hosts`, served by Docker DNS; the first init may miss and pass on the ~10s retry). Option A — only via `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0` (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux) + `FAKE_HOSTS=1`. If the entrypoint logs `point ... first` but Docker wipes the line from `/etc/hosts` right away — just restart the container |
 | Battle entry — "network error", dedi started and died | Battle port range not forwarded. Locally: `35000–35099` in compose; option A: host network handles it; option B: TCP+UDP DNAT + MASQUERADE on the VPS |
 | Dedi crashes at battle start, fresh `.dmp` in `Hub/dediserver_exceptions/` | Guard not applied: check `PATCH_SECURITY=1` and the `DedicatedServer.exe patched`/`already-patched` line in container logs |
 | `Aggregate: !ok`, `FailedToParse: 'cursor' option is required` | Database newer than 3.4. You need `mongo:2.6` (same version as shipped with the game) |

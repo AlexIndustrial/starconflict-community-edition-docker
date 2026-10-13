@@ -13,6 +13,12 @@ services:
     build: .
     platform: linux/amd64
     container_name: starconflict-server
+    # Fixed hostname: Hub finds "my node" via gethostbyname(gethostname()).
+    # Wine's resolver ignores /etc/hosts and asks Docker's embedded DNS,
+    # which serves extra_hosts — so SERVER_HOST must resolve there.
+    hostname: sc-hub
+    extra_hosts:
+      - "sc-hub:${SERVER_HOST:-127.0.0.1}"
     cap_add:
       - NET_ADMIN
     env_file: .env
