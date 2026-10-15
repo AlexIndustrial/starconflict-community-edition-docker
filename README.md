@@ -191,6 +191,7 @@ queue, matchmaking and a full battle work through such a chain.
 | `scripts/patch-addr-assert.py` | One-byte patch of engine `.exe`s (details below), idempotent |
 | `scripts/patch-security-check.py` | Null-call guard in `DedicatedServer.exe` for node ≠ `127.0.0.1` (`PATCH_SECURITY=1`), idempotent |
 | `scripts/patch-ssh-check.py` | Skips the spurious `RSA_check_key` self-test failure in `Hub.exe` (SSH console on 2222), idempotent |
+| `scripts/patch-node-check.py` | Skips Hub's `gethostbyname(gethostname())` "my node" match failure under Wine (`there is no my node in xml`), idempotent |
 | `scripts/prepare-shared.sh` | Equivalent of the developers' `prepare_shared.bat` |
 | `scripts/hub-console.sh` | Hub SSH console login (see status below) |
 | `./game/` | Copy of the game files: mounted into the container, in neither git nor the image |
@@ -261,7 +262,11 @@ Stop/restart via compose works as usual.
 
 | Symptom | Cause and fix |
 |---|---|
-| `there is no my node in xml`, Hub keeps restarting | Hub doesn't see its IP (it resolves its own hostname via Wine, which ignores `/etc/hosts` — compose covers this with fixed `hostname: sc-hub` + `extra_hosts`, served by Docker DNS; the first init may miss and pass on the ~10s retry). Option A — only via `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0` (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux) + `FAKE_HOSTS=1`. If the entrypoint logs `point ... first` but Docker wipes the line from `/etc/hosts` right away — just restart the container |
+| `there is no my node in xml`, Hub keeps restarting | Hub's local-interface match under Wine misfires — entrypoint now applies
+  `scripts/patch-node-check.py` to skip it. Option A — only via
+  `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0`
+  (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux) +
+  `FAKE_HOSTS=1`. |
 | Battle entry — "network error", dedi started and died | Battle port range not forwarded. Locally: `35000–35099` in compose; option A: host network handles it; option B: TCP+UDP DNAT + MASQUERADE on the VPS |
 | Dedi crashes at battle start, fresh `.dmp` in `Hub/dediserver_exceptions/` | Guard not applied: check `PATCH_SECURITY=1` and the `DedicatedServer.exe patched`/`already-patched` line in container logs |
 | `Aggregate: !ok`, `FailedToParse: 'cursor' option is required` | Database newer than 3.4. You need `mongo:2.6` (same version as shipped with the game) |
@@ -300,6 +305,10 @@ Stop/restart via compose works as usual.
   the pair itself is fine (handshake signatures verify, password auth
   works), only the check misfires. Found by disassembling, bisected to a
   single jump, verified end-to-end (`help`/`status` over SSH).
+- `patch-node-check.py`: `mov al,1; ret` on Hub's node-lookup routine
+  (VA 0x417f20). Under Wine `gethostbyname(gethostname())` never sees the
+  secondary `/32` (`there is no my node in xml`, endless Init loop);
+  skipping the match lets the node entry from `cloud.xml` be used as-is.
 - The entrypoint prepares the container network: `SERVER_HOST` is put as a
   secondary `/32` on dummy/`eth0` **inside** the container netns (host and VPN
   untouched) and written first for the hostname into `/etc/hosts` — dedics'

@@ -99,6 +99,9 @@ fi
 echo "[sc] patch ssh-keycheck (if needed)..."
 python3 /opt/entry/patch-ssh-check.py "$CLOUD_DIR"
 
+echo "[sc] patch node-check (if needed)..."
+python3 /opt/entry/patch-node-check.py "$CLOUD_DIR"
+
 if [[ ! -f "$WINEPREFIX/system.reg" ]]; then
   echo "[sc] init wine prefix..."
   wineboot --init >/dev/null 2>&1 || true
