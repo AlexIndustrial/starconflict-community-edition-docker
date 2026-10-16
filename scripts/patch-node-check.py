@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Skip Hub's \"my node\" self-check in Hub.exe.
+"""Skip Hub's "my node" self-check in Hub.exe.
 
 Hub matches its cloud node via gethostbyname(gethostname()). Under Wine
 this resolver ignores /etc/hosts and Docker extra_hosts, so on a host that
@@ -10,35 +10,30 @@ doesn't own SERVER_HOST the Hub logs
 
 and restarts forever (every ~10 s).
 
-Fix: the lookup routine (VA 0x417f20 in Hub.exe 1.99.0.167293) is replaced
-with \"mov al,1; ret\", so the check always reports success. The node entry
-in cloud.xml is still used (address + port), only the local-interface match
-is skipped. Single strict match, idempotent. Same fix family as
-patch-addr-assert.py / patch-security-check.py / patch-ssh-check.py.
+Fix: the caller of the lookup routine (VA 0x40dad7 in Hub.exe
+1.99.0.167293) is patched — "test al, al / je fail" becomes NOPs, so the
+check always reports success. The node entry in cloud.xml is still used
+(address + port), only the local-interface match is skipped. The lookup
+routine itself runs normally. Strict single match, idempotent. Same fix
+family as patch-addr-assert.py / patch-security-check.py /
+patch-ssh-check.py.
 """
 import os
 import sys
 
 
-# Hub.exe 1.99.0.167293, .text VA 0x417f20: sub esp,0x50 / push esi /
-# push 0x7f000001 / mov esi,ecx / call [getaddrinfo-family]
-LOOKUP_PATTERN = bytes([
-    0x83, 0xEC, 0x50,                # sub esp, 0x50
-    0x56,                            # push esi
-    0x68, 0x01, 0x00, 0x00, 0x7f,    # push 0x7f000001
-    0x8B, 0xF1,                      # mov esi, ecx
-    0xFF, 0x15, 0x00, 0x13, 0x4F, 0x00,  # call dword ptr [0x4f1300]
+# Hub.exe 1.99.0.167293, .text VA 0x40dad7: test al,al / je 0x40db88
+CHECK_PATTERN = bytes([
+    0x84, 0xC0,                      # test al, al
+    0x0F, 0x84, 0xA9, 0x00, 0x00, 0x00,  # je 0x40db88
 ])
-LOOKUP_PATCHED = bytes([
-    0xB0, 0x01,                      # mov al, 1   (lookup succeeded)
-    0xC3,                            # ret
-    0x90, 0x90, 0x90, 0x90, 0x90,    # NOP padding (dead code, never reached)
-    0x90, 0x90, 0x90, 0x90, 0x90,
-    0x90,
+CHECK_PATCHED = bytes([
+    0x90, 0x90,                      # nop; nop
+    0x90, 0x90, 0x90, 0x90, 0x90, 0x90,  # nop x6
 ])
 
 PAIRS = [
-    ("node-lookup", LOOKUP_PATTERN, LOOKUP_PATCHED),
+    ("node-check", CHECK_PATTERN, CHECK_PATCHED),
 ]
 
 
