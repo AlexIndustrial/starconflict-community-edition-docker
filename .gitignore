@@ -3,3 +3,6 @@ game/
 .env
 /logs/
 .DS_Store
+
+# captured traffic and RE dumps
+re-tmp/
