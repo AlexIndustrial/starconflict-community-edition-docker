@@ -13,8 +13,6 @@ services:
     build: .
     platform: linux/amd64
     container_name: starconflict-server
-    cap_add:
-      - NET_ADMIN
     env_file: .env
     environment:
       SERVER_HOST: ${SERVER_HOST:-127.0.0.1}
@@ -24,9 +22,13 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       SSH_PASSWD: ${SSH_PASSWD:-hub1234}
-      FAKE_IF_MODE: ${FAKE_IF_MODE:-dummy}
       PATCH_SECURITY: ${PATCH_SECURITY:-0}
       WINEDEBUG: ${WINEDEBUG:--all}
+    # SERVER_HOST -> 127.0.0.1 inside the container so the 16 child services
+    # can reach Hub at cloud.xml's address via loopback; the reverse proxy /
+    # iptables DNAT on the host forwards the public IP to the published port.
+    extra_hosts:
+      - "${SERVER_HOST:-127.0.0.1}:127.0.0.1"
     depends_on:
       - mongo
       - redis

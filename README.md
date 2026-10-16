@@ -69,62 +69,47 @@ one is created automatically.
 
 ## Dedicated Server (Linux)
 
-Two options — pick by where the client-reachable address lives:
-
-**A. White IP on the machine itself** (the game runs there too):
+The server always runs in **bridge mode** (no `network_mode: host`). The
+container publishes its ports to the host; a reverse proxy / iptables DNAT
+on the host forwards the public IP to the published ports. Inside the
+container `SERVER_HOST` resolves to `127.0.0.1` via Docker `extra_hosts`,
+so the 16 child services reach Hub at `cloud.xml`'s address through
+loopback.
 
 ```bash
 # .env on the server:
-SERVER_HOST=<white IP>
+SERVER_HOST=<white IP the clients connect to>
 PATCH_SECURITY=1
 # launch:
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-```
-
-`docker-compose.prod.yml` moves `sc-server` into the host network of the host
-(which also drops the port-range publishing) and points the databases at
-`127.0.0.1`. The Hub sees its own IP on the interface itself,
-`FAKE_IF_MODE=none` (don't touch anything).
-
-**B. White IP on another machine (VPS) + DNAT** — verified in prod 10.10.2026:
-
-```bash
-# .env on the game machine:
-SERVER_HOST=<white VPS IP>
-PATCH_SECURITY=1
-FAKE_IF_MODE=eth0
-# launch (plain bridge, WITHOUT the prod override):
 docker compose up -d --build
 ```
 
-Here the game machine doesn't own the white IP, so the entrypoint puts it
-as a secondary `/32` on the default-route interface **inside** the container
-netns (`eth0` mode). `dummy` mode is wrong under Linux: the Hub doesn't see
-`NOARP` interfaces (`there is no my node in xml`) — that's exactly what
-`eth0` is for. Host and VPN are untouched.
-
-On the VPS (iptables): DNAT **TCP+UDP** `3800–3830`, `3850`, `35000–35099`,
-`9000–9010` to the game machine + MASQUERADE/SNAT for the return path
-(otherwise the dedi's replies go to the client straight from the game
-machine's IP instead of the white one, and the client drops them). The client
+On the host (iptables), DNAT **TCP+UDP** `3800–3830`, `3850`, `35000–35099`,
+`9000–9010` from the public IP to the host's published ports
+(`0.0.0.0:3850` → container), plus MASQUERADE/SNAT for the return path.
+Otherwise the dedi's replies go to the client straight from the game
+machine's IP instead of the white one, and the client drops them. The client
 connects via the **server** entry: `white-IP:3850`.
 
+If the game and client are on the same machine, leave
+`SERVER_HOST=127.0.0.1` and pick "localhost" in the game client — no DNAT
+needed, Docker's port publishing handles it.
+
 Game-machine firewall: allow the same ranges (TCP+UDP).
-Do not expose `27017`, `6379`, `2222`. The client must be the same build
-as the files in `game/`.
+Do not expose `27017`, `6379`, `2222` on the public interface.
+The client must be the same build as the files in `game/`.
 
 ## Playing over the Internet/VPN (server behind NAT, separate reverse proxy)
 
 The dedi used to crash when the node address wasn't a real local address —
-i.e. when we fooled it with an address not actually present on the machine
-(a dummy interface / hosts entry). With a genuine address (loopback or the
-machine's own IP) it starts fine. In the spoofed case, the global crypto
-object inside `RakNet::InitializeSecurity` stayed zeroed and the first
-indirect call through it killed the process. Fixed by the guard in
-`scripts/patch-security-check.py` (v2.4, applied from `entrypoint.sh`
-when `PATCH_SECURITY=1`): a null pointer is substituted with the worker
-of the branch a real battle uses (values observed by reading the memory
-of a live loopback battle), the stdcall stack is cleaned, and execution
+i.e. when we fooled it with an address not actually present on the machine.
+With a genuine address (loopback or the machine's own IP) it starts fine.
+In the spoofed case, the global crypto object inside `RakNet::InitializeSecurity`
+stayed zeroed and the first indirect call through it killed the process.
+Fixed by the guard in `scripts/patch-security-check.py` (v2.4, applied from
+`entrypoint.sh` when `PATCH_SECURITY=1`): a null pointer is substituted with
+the worker of the branch a real battle uses (values observed by reading the
+memory of a live loopback battle), the stdcall stack is cleaned, and execution
 resumes past the patched spot.
 Verified 10.10.2026: a full battle via `server <LAN-IP>:3850` with
 `SERVER_HOST=<LAN-IP>` and via white IP with DNAT with
@@ -159,7 +144,6 @@ queue, matchmaking and a full battle work through such a chain.
 | `SERVER_PORT` | `3850` | Hub port |
 | `SSH_PASSWD` | `hub1234` | Hub SSH console password (port 2222, localhost only). Short and simple — 2015-era engine |
 | `PATCH_SECURITY` | `0` | `1` — null-call guard in `DedicatedServer.exe`. Required when the node ≠ `127.0.0.1` |
-| `FAKE_IF_MODE` | `dummy` | Where to put `SERVER_HOST` inside the container netns: `dummy` (Mac/tests), `eth0` (Linux prod, see above), `none` (IP already local — option A) |
 
 ### Ports
 
@@ -178,7 +162,7 @@ queue, matchmaking and a full battle work through such a chain.
 |---|---|
 | `Dockerfile` | Debian + Wine (no game files — builds in seconds) |
 | `entrypoint.sh` | Checks `./game`, runtime-patches `.exe`, patches `cloud.xml`, generates `common_local.cfg` / `hub_local.cfg`, waits for databases, starts Hub |
-| `docker-compose.yml` / `docker-compose.prod.yml` | Databases + server / override for a Linux host (host network) |
+| `docker-compose.yml` / `docker-compose.prod.yml` | Databases + server / override for a Linux host (databases on 127.0.0.1) |
 | `scripts/sync-game.sh` | Copies `cloud/ + data/ (~11 GB) + sys_data/` from Steam into `./game/` |
 | `scripts/patch-addr-assert.py` | One-byte patch of engine `.exe`s (details below), idempotent |
 | `scripts/patch-security-check.py` | Null-call guard in `DedicatedServer.exe` for node ≠ `127.0.0.1` (`PATCH_SECURITY=1`), idempotent |
@@ -255,10 +239,12 @@ Stop/restart via compose works as usual.
 | Symptom | Cause and fix |
 |---|---|
 | `there is no my node in xml`, Hub keeps restarting | Hub's local-interface match under Wine misfires — entrypoint now applies
-  `scripts/patch-node-check.py` to skip it. Option A — only via
-  `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0`
-  (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux). |
-| Battle entry — "network error", dedi started and died | Battle port range not forwarded. Locally: `35000–35099` in compose; option A: host network handles it; option B: TCP+UDP DNAT + MASQUERADE on the VPS |
+  `scripts/patch-node-check.py` to skip it. If it still happens, make sure
+  `extra_hosts` in `docker-compose.yml` resolves `SERVER_HOST` to
+  `127.0.0.1` inside the container. |
+| Battle entry — "network error", dedi started and died | Battle port range not forwarded. On the host: TCP+UDP DNAT `3800–3830`,
+  `3850`, `35000–35099`, `9000–9010` from the public IP to the host's
+  published ports, plus MASQUERADE/SNAT for the return path. |
 | Dedi crashes at battle start, fresh `.dmp` in `Hub/dediserver_exceptions/` | Guard not applied: check `PATCH_SECURITY=1` and the `DedicatedServer.exe patched`/`already-patched` line in container logs |
 | `Aggregate: !ok`, `FailedToParse: 'cursor' option is required` | Database newer than 3.4. You need `mongo:2.6` (same version as shipped with the game) |
 | `InvalidNamespace: system.indexes` | Same cause — only `mongo:2.6` |
@@ -296,13 +282,13 @@ Stop/restart via compose works as usual.
   the pair itself is fine (handshake signatures verify, password auth
   works), only the check misfires. Found by disassembling, bisected to a
   single jump, verified end-to-end (`help`/`status` over SSH).
-- `patch-node-check.py`: `mov al,1; ret` on Hub's node-lookup routine
-  (VA 0x417f20). Under Wine `gethostbyname(gethostname())` never sees the
-  secondary `/32` (`there is no my node in xml`, endless Init loop);
-  skipping the match lets the node entry from `cloud.xml` be used as-is.
-- The entrypoint prepares the container network: `SERVER_HOST` is put as a
-  secondary `/32` on dummy/`eth0` **inside** the container netns (host and VPN
-  untouched).
+- `patch-node-check.py`: NOP `test al,al / je fail` at Hub's node-check call
+  site (VA 0x40dad7). Under Wine `gethostbyname(gethostname())` never sees
+  `SERVER_HOST` (`there is no my node in xml`, endless Init loop); skipping
+  the match lets the node entry from `cloud.xml` be used as-is.
+- The entrypoint patches the engine `.exe`s at runtime (addr-assert,
+  security-check, ssh-keycheck, node-check) and starts Hub.
+
 
 ## Limitations and rules
 

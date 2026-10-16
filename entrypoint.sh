@@ -24,48 +24,6 @@ mkdir -p /logs
 echo "[sc] WINEPREFIX=$WINEPREFIX WINEARCH=$WINEARCH"
 echo "[sc] server=$SERVER_HOST:$SERVER_PORT mongo=$MONGO_HOST:$MONGO_PORT redis=$REDIS_HOST:$REDIS_PORT"
 
-FAKE_IF="dummy-pub"
-FAKE_IF_MODE="${FAKE_IF_MODE:-dummy}"
-if [[ "$SERVER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$SERVER_HOST" != "127.0.0.1" ]]; then
-  if ip -4 addr show | grep -qwF "$SERVER_HOST"; then
-    echo "[sc] $SERVER_HOST уже есть в контейнере"
-  elif [[ "$FAKE_IF_MODE" == "none" ]]; then
-    echo "[sc] FAKE_IF_MODE=none: интерфейс не трогаю"
-  elif ip link show 2>/dev/null | grep -Eq '^[0-9]+: (wg[0-9a-zA-Z]*|tailscale[0-9a-zA-Z]*|tun[0-9a-zA-Z]*):'; then
-    echo "[sc][WARN] вижу VPN-интерфейс и host-сеть: НЕ создаю $FAKE_IF (убил бы VPN)." >&2
-    echo "[sc][WARN] убери '-f docker-compose.prod.yml' чтобы IP создался в netns контейнера." >&2
-  elif [[ "$FAKE_IF_MODE" == "eth0" ]]; then
-    ETHDEV="$(ip route show default 2>/dev/null | awk '{print $5; exit}')"
-    ETHDEV="${ETHDEV:-eth0}"
-    if ! ip -4 addr show dev "$ETHDEV" | grep -qwF "$SERVER_HOST"; then
-      echo "[sc] add $SERVER_HOST/32 to $ETHDEV (вторичный, внутри контейнера)..."
-      ip addr add "$SERVER_HOST/32" dev "$ETHDEV" 2>&1 || \
-        echo "[sc][WARN] не смог повесить $SERVER_HOST на $ETHDEV — проверь cap_add: [NET_ADMIN]" >&2
-    else
-      echo "[sc] $SERVER_HOST уже есть на $ETHDEV"
-    fi
-  else
-    if ! ip link show "$FAKE_IF" &>/dev/null; then
-      echo "[sc] создаю $FAKE_IF (только внутри контейнера)..."
-      if ! ip link add "$FAKE_IF" type dummy 2>&1; then
-        echo "[sc] dummy недоступен, пробую veth..."
-        ip link add "$FAKE_IF" type veth peer name "${FAKE_IF}-peer" 2>&1 || true
-      fi
-    fi
-    if ip link show "$FAKE_IF" &>/dev/null; then
-      ip link set "$FAKE_IF" up 2>&1 || true
-      if ! ip -4 addr show dev "$FAKE_IF" | grep -qwF "$SERVER_HOST"; then
-        echo "[sc] add $SERVER_HOST/32 to $FAKE_IF..."
-        if ! ip addr add "$SERVER_HOST/32" dev "$FAKE_IF" 2>&1; then
-          echo "[sc][WARN] не смог повесить $SERVER_HOST — проверь cap_add: [NET_ADMIN] у sc-server" >&2
-        fi
-      fi
-    else
-      echo "[sc][WARN] не смог создать $FAKE_IF (нет NET_ADMIN?)" >&2
-    fi
-  fi
-fi
-
 if [[ ! -f "$HUB_EXE" ]]; then
   echo "[sc][FATAL] не найден $HUB_EXE — запусти scripts/sync-game.sh чтобы наполнить ./game/" >&2
   exit 1
