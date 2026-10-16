@@ -25,7 +25,6 @@ services:
       REDIS_PORT: 6379
       SSH_PASSWD: ${SSH_PASSWD:-hub1234}
       FAKE_IF_MODE: ${FAKE_IF_MODE:-dummy}
-      FAKE_HOSTS: ${FAKE_HOSTS:-1}
       PATCH_SECURITY: ${PATCH_SECURITY:-0}
       WINEDEBUG: ${WINEDEBUG:--all}
     depends_on:

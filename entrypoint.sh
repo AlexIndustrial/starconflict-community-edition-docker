@@ -26,7 +26,6 @@ echo "[sc] server=$SERVER_HOST:$SERVER_PORT mongo=$MONGO_HOST:$MONGO_PORT redis=
 
 FAKE_IF="dummy-pub"
 FAKE_IF_MODE="${FAKE_IF_MODE:-dummy}"
-FAKE_HOSTS="${FAKE_HOSTS:-1}"
 if [[ "$SERVER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$SERVER_HOST" != "127.0.0.1" ]]; then
   if ip -4 addr show | grep -qwF "$SERVER_HOST"; then
     echo "[sc] $SERVER_HOST уже есть в контейнере"
@@ -64,20 +63,6 @@ if [[ "$SERVER_HOST" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$SERVER_HOST"
     else
       echo "[sc][WARN] не смог создать $FAKE_IF (нет NET_ADMIN?)" >&2
     fi
-  fi
-  if [[ "$FAKE_HOSTS" == "1" ]]; then
-    HNAME="$(hostname)"
-    if [[ "$(getent hosts "$HNAME" 2>/dev/null | awk '{print $1; exit}')" != "$SERVER_HOST" ]]; then
-      echo "[sc] point $HNAME -> $SERVER_HOST first in /etc/hosts..."
-      grep -vE "[[:space:]]$HNAME([[:space:]]|$)" /etc/hosts > /tmp/sc-hosts.new || true
-      { echo "$SERVER_HOST $HNAME"; cat /tmp/sc-hosts.new; } > /tmp/sc-hosts.out
-      cat /tmp/sc-hosts.out > /etc/hosts || \
-        echo "[sc][WARN] не смог переписать /etc/hosts" >&2
-    else
-      echo "[sc] $HNAME уже резолвится в $SERVER_HOST первым"
-    fi
-  else
-    echo "[sc] FAKE_HOSTS=0: /etc/hosts не трогаю"
   fi
 fi
 

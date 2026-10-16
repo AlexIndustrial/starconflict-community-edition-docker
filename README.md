@@ -93,22 +93,15 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
 SERVER_HOST=<white VPS IP>
 PATCH_SECURITY=1
 FAKE_IF_MODE=eth0
-FAKE_HOSTS=1
 # launch (plain bridge, WITHOUT the prod override):
 docker compose up -d --build
 ```
 
 Here the game machine doesn't own the white IP, so the entrypoint puts it
 as a secondary `/32` on the default-route interface **inside** the container
-netns (`eth0` mode) and writes the hostname first into the container's
-`/etc/hosts` (dedics' `-hub` depends on that resolve). `dummy` mode is wrong
-under Linux: the Hub doesn't see `NOARP` interfaces (`there is no my node
-in xml`) — that's exactly what `eth0` is for. Host and VPN are untouched.
-Note: the Hub finds "my node" via `gethostbyname(gethostname())`, and Wine's
-resolver ignores `/etc/hosts` — so compose pins a fixed `hostname: sc-hub`
-plus `extra_hosts: sc-hub:<SERVER_HOST>`, which Docker's embedded DNS serves
-(the first Hub init after a recreate may still miss and succeed on the
-automatic ~10s retry — that's fine).
+netns (`eth0` mode). `dummy` mode is wrong under Linux: the Hub doesn't see
+`NOARP` interfaces (`there is no my node in xml`) — that's exactly what
+`eth0` is for. Host and VPN are untouched.
 
 On the VPS (iptables): DNAT **TCP+UDP** `3800–3830`, `3850`, `35000–35099`,
 `9000–9010` to the game machine + MASQUERADE/SNAT for the return path
@@ -167,7 +160,6 @@ queue, matchmaking and a full battle work through such a chain.
 | `SSH_PASSWD` | `hub1234` | Hub SSH console password (port 2222, localhost only). Short and simple — 2015-era engine |
 | `PATCH_SECURITY` | `0` | `1` — null-call guard in `DedicatedServer.exe`. Required when the node ≠ `127.0.0.1` |
 | `FAKE_IF_MODE` | `dummy` | Where to put `SERVER_HOST` inside the container netns: `dummy` (Mac/tests), `eth0` (Linux prod, see above), `none` (IP already local — option A) |
-| `FAKE_HOSTS` | `1` | `1` — write `SERVER_HOST` first for the hostname in the container's `/etc/hosts` (dedics' `-hub` depends on that resolve) |
 
 ### Ports
 
@@ -265,8 +257,7 @@ Stop/restart via compose works as usual.
 | `there is no my node in xml`, Hub keeps restarting | Hub's local-interface match under Wine misfires — entrypoint now applies
   `scripts/patch-node-check.py` to skip it. Option A — only via
   `docker-compose.prod.yml` (host network). Option B — `FAKE_IF_MODE=eth0`
-  (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux) +
-  `FAKE_HOSTS=1`. |
+  (not `dummy`: the Hub doesn't see `NOARP` interfaces under Linux). |
 | Battle entry — "network error", dedi started and died | Battle port range not forwarded. Locally: `35000–35099` in compose; option A: host network handles it; option B: TCP+UDP DNAT + MASQUERADE on the VPS |
 | Dedi crashes at battle start, fresh `.dmp` in `Hub/dediserver_exceptions/` | Guard not applied: check `PATCH_SECURITY=1` and the `DedicatedServer.exe patched`/`already-patched` line in container logs |
 | `Aggregate: !ok`, `FailedToParse: 'cursor' option is required` | Database newer than 3.4. You need `mongo:2.6` (same version as shipped with the game) |
@@ -311,8 +302,7 @@ Stop/restart via compose works as usual.
   skipping the match lets the node entry from `cloud.xml` be used as-is.
 - The entrypoint prepares the container network: `SERVER_HOST` is put as a
   secondary `/32` on dummy/`eth0` **inside** the container netns (host and VPN
-  untouched) and written first for the hostname into `/etc/hosts` — dedics'
-  `-hub` depends on that resolve (node address, else fallback `127.0.0.1`).
+  untouched).
 
 ## Limitations and rules
 
